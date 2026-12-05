@@ -1,0 +1,21 @@
+# PYSEC-2026-1845 (CVE-2025-71176, GHSA-6w46-j5rx-g56g): pytest before 9.0.3 trusts
+# /tmp/pytest-of-{user}, so another local user can interfere with the test run.
+# The fixed releases need Python 3.10 or later, and this package supports Python 3.8,
+# so uv.lock keeps the last pytest for Python 3.8 (8.3.5) and 3.9 (8.4.2). pytest is
+# only a development dependency and is not shipped with the package; on Python 3.10
+# and later pyproject.toml requires pytest 9.0.3 or later.
+# Only these two versions are ignored, so any other vulnerable pytest still fails.
+
+[[PackageOverrides]]
+ecosystem = "PyPI"
+name = "pytest"
+version = "8.3.5"
+vulnerability.ignore = true
+reason = "PYSEC-2026-1845 is fixed only in pytest 9.0.3, which needs Python 3.10; 8.3.5 is the last pytest for Python 3.8, used only as a development dependency."
+
+[[PackageOverrides]]
+ecosystem = "PyPI"
+name = "pytest"
+version = "8.4.2"
+vulnerability.ignore = true
+reason = "PYSEC-2026-1845 is fixed only in pytest 9.0.3, which needs Python 3.10; 8.4.2 is the last pytest for Python 3.9, used only as a development dependency."
