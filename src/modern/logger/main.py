@@ -1,20 +1,18 @@
 import os
 import sys
 from enum import Enum
-from typing import Optional, Any, Union, List, Dict
+from typing import Optional, Any, Union, List, Dict, Tuple
 from strip_ansi import strip_ansi
 
 if os.name == "nt":
     import msvcrt
 else:
-    import tty
     import fcntl
-    import termios
 
+from ..text import Text
 from ..color import Color
-from ..terminal import Terminal
-
-loggers: List["Logger"] = []
+from ..table import Table, TablePart, TableRow
+from ..terminal import Terminal, TerminalInput, TerminalRegion
 
 class LogLevel(Enum):
     DEBUG    = "DEBUG"
@@ -44,231 +42,235 @@ class LogLevel(Enum):
     def max_width() -> int:
         return max((len(level.value) for level in list(LogLevel)))
 
-class LoggerPart:
-    def __init__(self):
+class LoggerPart(TablePart["Logger"]):
+    """A part of a Logger. on_log is called before each line is logged, and on_prompt before each prompt."""
+
+    def on_log(self, logger: "Logger") -> None:
         pass
 
-    def render(self, logger: "Logger") -> str:
-        return "DEFAULT"
-
-    def on_log(self, logger: "Logger"):
+    def on_prompt(self, logger: "Logger") -> None:
         pass
 
-    def on_prompt(self, logger: "Logger"):
-        pass
+from .parts import TimestampPart, NamePart, LevelPart, MessagePart
 
-from .parts import TimestampPart, NamePart, LevelPart
+class LoggerPrompt(TerminalRegion):
+    """The line a Logger asks a question on, kept in the live area while the answer is typed."""
 
-class Logger:
-    def __init__(self, process_name: str, *, prefix: Optional[List[LoggerPart]] = None, suffix: Optional[List[LoggerPart]] = None, primary_color: Union[str, Color] = "cyan", display_level: LogLevel = LogLevel.INFO, filepath: Optional[Union[str, os.PathLike]] = None):
-        global loggers
+    def __init__(self, logger: "Logger", level: LogLevel) -> None:
+        self.logger = logger
+        self.level = level
+        self.state: Tuple[str, Optional[str]] = ("", None)
+        self.position: Optional[Tuple[int, int]] = None
+
+    def show(self, text: str, caret: Optional[str]) -> None:
+        """Show text as the message. caret is the part of text before the cursor, or None to leave the cursor below."""
+        self.state = (text, caret)
+
+    def render(self, width: int) -> List[str]:
+        text, caret = self.state
+        lines, offset = self.logger.lines(text, self.level, width)
+        if caret is None or offset is None:
+            self.position = None
+        else:
+            before = caret.split("\n")
+            self.position = (len(before) - 1, offset + Text.measure(before[-1]))
+        return lines
+
+    def cursor(self) -> Optional[Tuple[int, int]]:
+        return self.position
+
+class Logger(TableRow):
+    """Writes log lines, made of parts that line up with the parts of the other loggers of the same table."""
+
+    default_table: Table = Table()
+
+    def __init__(self, process_name: str, *, parts: Optional[List[TablePart["Logger"]]] = None, primary_color: Union[str, Color] = "cyan", display_level: LogLevel = LogLevel.INFO, filepath: Optional[Union[str, os.PathLike]] = None, table: Optional[Table] = None, terminal: Optional[Terminal] = None) -> None:
+        super().__init__(parts if parts is not None else [TimestampPart(), NamePart(), LevelPart(), MessagePart()])
 
         self.process_name = process_name
         self.primary_color = Color(primary_color)
         self.display_level = display_level
         self.filepath = filepath
 
-        self.scope: Dict[str, Any] = {}
+        self.table = table if table is not None else Logger.default_table
+        self.terminal = terminal if terminal is not None else Terminal.default()
 
-        self.prefix = prefix or [TimestampPart(), NamePart(), LevelPart()]
-        self.suffix = suffix or []
+        self.scope: Dict[str, Any] = {}  # Any: free storage for parts and users, holding values of any type.
 
         self.level = display_level
-        self.content = ""
+        self.message = ""
 
-        loggers.append(self)
+        self.table.add(self)
 
-    def log(self, content: str = "", *, level: LogLevel = LogLevel.INFO):
+    def lines(self, content: str, level: LogLevel, width: int) -> Tuple[List[str], Optional[int]]:
+        """Render content as this logger's line at width columns. Also returns the column the message starts at, or None without a MessagePart."""
+        with self.table.lock:
+            self.message = content
+            self.level = level
+            layout = self.table.layout(width)
+            offset = next((layout.offset(self, part) for part in self.parts if isinstance(part, MessagePart)), None)
+            return layout.render(self), offset
+
+    def format(self, content: str = "", level: LogLevel = LogLevel.INFO, width: Optional[int] = None) -> str:
+        lines, offset = self.lines(content, level, width if width is not None else self.terminal.width())
+        return "\n".join(lines)
+
+    def log(self, content: str = "", *, level: LogLevel = LogLevel.INFO) -> None:
         if not level >= self.display_level:
             return
 
-        for part in self.prefix + self.suffix:
-            part.on_log(self)
+        for part in self.parts:
+            if isinstance(part, LoggerPart):
+                part.on_log(self)
 
-        line = self.format(content=content, level=level)
-        Terminal.write_line(line)
+        line = self.format(content, level)
+        self.terminal.write(line + "\n")
+        self.record(line)
 
-        if self.filepath:
-            with open(self.filepath, "a") as f:
-                if os.name == "nt":
-                    f.seek(0)
-                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-                    f.seek(0, os.SEEK_END)
-                else:
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                f.write(f"{strip_ansi(line)}\n")
-
-    def debug(self, content: str = ""):
+    def debug(self, content: str = "") -> None:
         self.log(content, level=LogLevel.DEBUG)
 
-    def info(self, content: str = ""):
+    def info(self, content: str = "") -> None:
         self.log(content, level=LogLevel.INFO)
 
-    def warning(self, content: str = ""):
+    def warning(self, content: str = "") -> None:
         self.log(content, level=LogLevel.WARNING)
 
-    def error(self, content: str = ""):
+    def error(self, content: str = "") -> None:
         self.log(content, level=LogLevel.ERROR)
 
-    def critical(self, content: str = ""):
+    def critical(self, content: str = "") -> None:
         self.log(content, level=LogLevel.CRITICAL)
 
-    def prompt(self, content: str = "", *, level: LogLevel = LogLevel.INFO, default: Optional[str] = None, choices: Optional[List[str]] = None, show_choices: bool = True, interrupt_ignore: bool = False, interrupt_default: Optional[str] = None) -> str:
-        display_content = content
-
-        if choices and show_choices:
-            display_content += f" [{'/'.join(choices)}]"
-
-        if not display_content.endswith(" "):
-            display_content += " "
-
-        for part in self.prefix + self.suffix:
-            part.on_prompt(self)
-
-        buffer: List[str] = []
-
-        def render():
-            stream = Terminal.stream()
-
-            if not buffer and default is not None:
-                text = f"{Color('gray')}{default}{Color('reset')}"
+    def record(self, line: str) -> None:
+        """Append line, without escape sequences, to the log file, if there is one."""
+        if not self.filepath:
+            return
+        with open(self.filepath, "a") as f:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                f.seek(0, os.SEEK_END)
             else:
-                text = "".join(buffer)
+                fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(f"{strip_ansi(line)}\n")
 
-            stream.write("\r\033[K")
-            stream.write(self.format(content=display_content + text, level=level, back=True))
+    def prompt(self, content: str = "", *, level: LogLevel = LogLevel.INFO, default: Optional[str] = None, choices: Optional[List[str]] = None, show_choices: bool = True, interrupt_ignore: bool = False, interrupt_default: Optional[str] = None) -> str:
+        """Ask a question on a line of this logger and return the answer. The line stays in the live area while the answer is typed.
 
-            if not buffer and default:
-                stream.write(f"\033[{len(default)}D")
+        With choices, only one of them is accepted (case is ignored). An empty answer is default.
+        When standard input is not a terminal, the answer is read a line at a time.
+        """
+        question = content
+        if choices and show_choices:
+            question += f" [{'/'.join(choices)}]"
+        if not question.endswith(" "):
+            question += " "
 
-            stream.flush()
+        for part in self.parts:
+            if isinstance(part, LoggerPart):
+                part.on_prompt(self)
 
-        if os.name != "nt":
-            fd = sys.stdin.fileno()
-            old_settings = termios.tcgetattr(fd)
+        answered = content if content.endswith(" ") else content + " "
 
-        value = default or ""
-        interrupted = False
+        keyboard = TerminalInput()
+        if keyboard.interactive and self.terminal.interactive:
+            value = self.ask(keyboard, question, answered, level, default, choices, interrupt_ignore, interrupt_default)
+        else:
+            value = self.ask_line(question, level, default, choices)
 
-        try:
-            if os.name != "nt":
-                tty.setraw(fd)
-            render()
+        self.record(self.format(answered + value, level))
+        return value
 
-            while True:
-                ch = msvcrt.getwch() if os.name == "nt" else sys.stdin.read(1)
+    def ask(self, keyboard: TerminalInput, question: str, answered: str, level: LogLevel, default: Optional[str], choices: Optional[List[str]], interrupt_ignore: bool, interrupt_default: Optional[str]) -> str:
+        region = LoggerPrompt(self, level)
+        typed: List[str] = []
 
-                if ch in ("\r", "\n"):
-                    current = "".join(buffer) if buffer else (default or "")
+        def show() -> None:
+            if typed:
+                text = question + "".join(typed)
+                region.show(text, text)
+            elif default is not None:
+                region.show(question + f"{Color('gray')}{default}{Color('reset')}", question)
+            else:
+                region.show(question, question)
 
-                    if choices:
-                        if current in choices:
-                            value = current
-                            break
+        show()
+        value: Optional[str] = None
 
-                        if current:
-                            lower_matches = [c for c in choices if c.lower() == current.lower()]
-                            if lower_matches:
-                                value = lower_matches[0]
-                                break
+        with keyboard:
+            self.terminal.attach(region)
+            try:
+                while value is None:
+                    character = keyboard.read()
 
-                        continue
+                    if character == "":
+                        if default is None:
+                            raise EOFError
+                        value = default
 
-                    value = current
-                    break
+                    elif character in ("\r", "\n"):
+                        value = Logger.match("".join(typed) if typed else (default or ""), choices)
 
-                elif ch == "\x03":
-                    if interrupt_ignore:
+                    elif character == "\x03":
+                        if not interrupt_ignore:
+                            raise KeyboardInterrupt
                         value = interrupt_default if interrupt_default is not None else (default or "")
-                        break
-                    interrupted = True
-                    break
 
-                elif ch == "\x1b" and os.name != "nt":
-                    next_ch = sys.stdin.read(1)
-                    if next_ch == "[":
-                        sys.stdin.read(1)
+                    elif character == "\x1b" and os.name != "nt":
+                        # Skip the rest of an escape sequence: CSI (ESC [ ... final) or SS3 (ESC O key), as sent by arrow and function keys.
+                        introducer = keyboard.read()
+                        if introducer == "[":
+                            while True:
+                                final = keyboard.read()
+                                if not final or "@" <= final <= "~":
+                                    break
+                        elif introducer == "O":
+                            keyboard.read()
 
-                elif os.name == "nt" and ch in ("\x00", "\xe0"):
-                    msvcrt.getwch()
+                    elif os.name == "nt" and character in ("\x00", "\xe0"):
+                        keyboard.read()
 
-                elif ch in ("\x7f", "\x08"):
-                    if buffer:
-                        buffer.pop()
-                        render()
+                    elif character in ("\x7f", "\x08"):
+                        if typed:
+                            typed.pop()
+                            show()
+                            self.terminal.redraw()
 
-                elif " " <= ch <= "~" or ord(ch) > 127:
-                    buffer.append(ch)
-                    render()
-
-        finally:
-            if os.name != "nt":
-                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-
-        if interrupted:
-            Terminal.stream().write("\n")
-            Terminal.stream().flush()
-            raise KeyboardInterrupt
-
-        if not content.endswith(" "):
-            content += " "
-        line = self.format(content=content + value, level=level)
-
-        Terminal.stream().write("\r\033[K")
-        Terminal.stream().write(f"{line}\n")
-        Terminal.stream().flush()
-
-        if self.filepath:
-            with open(self.filepath, "a") as f:
-                if os.name == "nt":
-                    f.seek(0)
-                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-                    f.seek(0, os.SEEK_END)
+                    elif " " <= character <= "~" or ord(character) > 127:
+                        typed.append(character)
+                        show()
+                        self.terminal.redraw()
+            finally:
+                if value is not None:
+                    region.show(answered + value, None)
                 else:
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                f.write(f"{strip_ansi(line)}\n")
+                    text, caret = region.state
+                    region.show(text, None)
+                self.terminal.freeze(region)
 
         return value
 
-    def format(self, content: str = "", level: LogLevel = LogLevel.INFO, back: bool = False) -> str:
-        global loggers
+    def ask_line(self, question: str, level: LogLevel, default: Optional[str], choices: Optional[List[str]]) -> str:
+        while True:
+            self.terminal.write(self.format(question, level) + "\n")
+            answer = sys.stdin.readline()
+            if answer == "":
+                if default is not None:
+                    return default
+                raise EOFError
+            value = Logger.match(answer.rstrip("\r\n") or (default or ""), choices)
+            if value is not None:
+                return value
 
-        self.content = content
-        self.level = level
-
-        def columns(attribute: str) -> List[type]:
-            result: List[type] = []
-
-            for logger in loggers:
-                index = 0
-                for part in getattr(logger, attribute):
-                    if type(part) in result:
-                        index = result.index(type(part)) + 1
-                    else:
-                        result.insert(index, type(part))
-                        index += 1
-
-            return result
-
-        def aligned(attribute: str) -> List[str]:
-            result: List[str] = []
-
-            for column in columns(attribute):
-                rendered = {logger: other.render(logger) for logger in loggers for other in getattr(logger, attribute) if type(other) is column}
-
-                if not any(strip_ansi(value).strip() for value in rendered.values()):
-                    continue
-
-                own = rendered.get(self, "")
-                width = max(len(strip_ansi(value)) for value in rendered.values())
-                result.append(own + " " * (width - len(strip_ansi(own))))
-
-            return result
-
-        prefix = aligned("prefix")
-        suffix = aligned("suffix")
-
-        content = ('\n' + (' ' * len(strip_ansi(" ".join(prefix))))).join(content.split('\n'))
-        padding = " " * (Terminal.width() - (len(strip_ansi(" ".join(prefix))) + len(strip_ansi(content.split('\n')[-1])) + len(strip_ansi(" ".join(suffix))) + 3))
-
-        return " ".join(prefix + [content] + ([padding] if suffix else []) + suffix) + (f"\033[{len(strip_ansi(' '.join([padding] + suffix)))}D" if back and suffix else "")
+    @staticmethod
+    def match(answer: str, choices: Optional[List[str]]) -> Optional[str]:
+        """The accepted form of answer: answer itself without choices, otherwise the choice it names, ignoring case, or None."""
+        if not choices:
+            return answer
+        if answer in choices:
+            return answer
+        for choice in choices:
+            if answer and choice.lower() == answer.lower():
+                return choice
+        return None

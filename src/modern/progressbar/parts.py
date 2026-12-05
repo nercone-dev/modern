@@ -3,54 +3,65 @@ import time
 from typing import Optional, List, TYPE_CHECKING
 
 from ..color import Color
+from ..table import Alignment, TextPart
 from . import main
 
 if TYPE_CHECKING:
     from .main import ProgressBar
 
-class TextPart(main.ProgressBarPart):
-    def __init__(self, text: str, color: Color = Color("default")):
-        self.text = text
-        self.color = color
+class BarPart(main.ProgressBarPart):
+    """The bar itself. Without a length it is flexible and fills the width the other parts leave."""
 
-    def render(self, bar: "ProgressBar") -> str:
-        return str(self.color) + self.text + str(Color("reset"))
+    def __init__(self, length: Optional[int] = None, primary: str = "━", secondary: str = "━") -> None:
+        self.length = length
+        self.primary = primary
+        self.secondary = secondary
+        self.flexible = length is None
+
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
+        length = self.length if self.length is not None else (width or 0)
+        filled = int(length * bar.fraction)
+        return f"{bar.primary_color}{self.primary * filled}{bar.secondary_color}{self.secondary * (length - filled)}{Color('reset')}"
 
 class NamePart(main.ProgressBarPart):
-    def render(self, bar: "ProgressBar") -> str:
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         return str(bar.primary_color) + bar.name + str(Color("reset"))
 
 class PercentagePart(main.ProgressBarPart):
-    def render(self, bar: "ProgressBar") -> str:
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         if bar.completed:
             return str(bar.secondary_color) + "DONE" + str(Color("reset"))
         else:
-            return str(bar.secondary_color) + str(int((bar.current / bar.total) * 100)).rjust(3) + "%" + str(Color("reset"))
+            return str(bar.secondary_color) + str(int(bar.fraction * 100)).rjust(3) + "%" + str(Color("reset"))
 
 class ProgressPart(main.ProgressBarPart):
-    def render(self, bar: "ProgressBar") -> str:
+    """The count, as (current/total). The numbers are as wide as the largest total among the bars of the same table."""
+
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         if bar.completed:
             return ""
-        else:
-            return str(bar.secondary_color) + "(" + str(bar.current).rjust(max(len(str(bar.total)) for bar in main.progress_bars)) + "/" + str(bar.total).rjust(max(len(str(bar.total)) for bar in main.progress_bars)) + ")" + str(Color("reset"))
+        digits = max((len(str(other.total)) for other in bar.table.rows if isinstance(other, main.ProgressBar)), default=len(str(bar.total)))
+        return str(bar.secondary_color) + "(" + str(bar.current).rjust(digits) + "/" + str(bar.total).rjust(digits) + ")" + str(Color("reset"))
 
 class MessagePart(main.ProgressBarPart):
-    def render(self, bar: "ProgressBar") -> str:
+    """The message set with ProgressBar.set_message."""
+
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         return bar.message
 
 class RateSample:
-    def __init__(self, time: float, current: int):
+    def __init__(self, time: float, current: int) -> None:
         self.time = time
         self.current = current
 
 class ETAPrediction:
-    def __init__(self, time: float, target: int, estimates: List[Optional[float]]):
+    def __init__(self, time: float, target: int, estimates: List[Optional[float]]) -> None:
         self.time = time
         self.target = target
         self.estimates = estimates
 
 class ETABackend:
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         raise NotImplementedError
 
     def rate(self) -> Optional[float]:
@@ -63,12 +74,12 @@ class ETABackend:
         return max(0.0, (total - current) / rate)
 
 class InstantaneousRateETABackend(ETABackend):
-    def __init__(self, minimum_interval: float = 0.05):
+    def __init__(self, minimum_interval: float = 0.05) -> None:
         self.minimum_interval = minimum_interval
         self.anchor: Optional[RateSample] = None
         self.measured: Optional[float] = None
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         sample = RateSample(time, current)
         if self.anchor is None:
             self.anchor = sample
@@ -85,13 +96,13 @@ class InstantaneousRateETABackend(ETABackend):
         return self.measured
 
 class EMAETABackend(ETABackend):
-    def __init__(self, half_life: float = 2.0, minimum_interval: float = 0.05):
+    def __init__(self, half_life: float = 2.0, minimum_interval: float = 0.05) -> None:
         self.half_life = half_life
         self.minimum_interval = minimum_interval
         self.anchor: Optional[RateSample] = None
         self.smoothed: Optional[float] = None
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         sample = RateSample(time, current)
         if self.anchor is None:
             self.anchor = sample
@@ -115,14 +126,14 @@ class EMAETABackend(ETABackend):
         return self.smoothed
 
 class LinearRegressionETABackend(ETABackend):
-    def __init__(self, window: float = 2.0, minimum_samples: int = 16, maximum_samples: int = 128, minimum_interval: float = 0.05):
+    def __init__(self, window: float = 2.0, minimum_samples: int = 16, maximum_samples: int = 128, minimum_interval: float = 0.05) -> None:
         self.window = window
         self.minimum_samples = minimum_samples
         self.maximum_samples = maximum_samples
         self.minimum_interval = minimum_interval
         self.samples: List[RateSample] = []
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         if self.samples:
             interval = time - self.samples[-1].time
             if interval <= 0 or interval < self.minimum_interval:
@@ -151,7 +162,7 @@ class LinearRegressionETABackend(ETABackend):
         return covariance / variance
 
 class HoltLinearETABackend(ETABackend):
-    def __init__(self, level_half_life: float = 0.01, trend_half_life: float = 1.0, minimum_interval: float = 0.05):
+    def __init__(self, level_half_life: float = 0.01, trend_half_life: float = 1.0, minimum_interval: float = 0.05) -> None:
         self.level_half_life = level_half_life
         self.trend_half_life = trend_half_life
         self.minimum_interval = minimum_interval
@@ -160,7 +171,7 @@ class HoltLinearETABackend(ETABackend):
         self.started: Optional[float] = None
         self.previous_time: Optional[float] = None
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         if self.level is None:
             self.level = float(current)
             self.trend = 0.0
@@ -193,7 +204,7 @@ class HoltLinearETABackend(ETABackend):
         return self.trend / settled
 
 class KalmanFilterETABackend(ETABackend):
-    def __init__(self, drift: float = 0.15, jitter: float = 0.5, minimum_interval: float = 0.05):
+    def __init__(self, drift: float = 0.15, jitter: float = 0.5, minimum_interval: float = 0.05) -> None:
         self.drift = drift
         self.jitter = jitter
         self.minimum_interval = minimum_interval
@@ -205,7 +216,7 @@ class KalmanFilterETABackend(ETABackend):
         self.cross_variance = 0.0
         self.velocity_variance = 0.0
 
-    def reset(self, time: float, current: int):
+    def reset(self, time: float, current: int) -> None:
         self.first = RateSample(time, current)
         self.position = float(current)
         self.velocity = 0.0
@@ -214,7 +225,7 @@ class KalmanFilterETABackend(ETABackend):
         self.cross_variance = 0.0
         self.velocity_variance = 0.0
 
-    def seed(self, current: int):
+    def seed(self, current: int) -> None:
         elapsed = self.previous_time - self.first.time
         if elapsed <= 0:
             return
@@ -229,7 +240,7 @@ class KalmanFilterETABackend(ETABackend):
         self.cross_variance = 0.0
         self.velocity_variance = (self.drift * velocity) ** 2
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         if self.position is None or not math.isfinite(self.position) or not math.isfinite(self.velocity):
             self.reset(time, current)
             return
@@ -277,11 +288,11 @@ class KalmanFilterETABackend(ETABackend):
         return self.velocity
 
 class EnsembleETABackend(ETABackend):
-    def __init__(self, backends: Optional[List[ETABackend]] = None, quantile: float = 0.5):
+    def __init__(self, backends: Optional[List[ETABackend]] = None, quantile: float = 0.5) -> None:
         self.backends = backends or [LinearRegressionETABackend(), EMAETABackend(), HoltLinearETABackend(), KalmanFilterETABackend()]
         self.quantile = quantile
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         for backend in self.backends:
             backend.update(time, current)
 
@@ -303,7 +314,7 @@ class EnsembleETABackend(ETABackend):
         return values[lower] * (1 - (position - lower)) + values[upper] * (position - lower)
 
 class AutoETABackend(ETABackend):
-    def __init__(self, backends: Optional[List[ETABackend]] = None, horizon: float = 5.0, patience: float = 4.0, decay: float = 0.9, hysteresis: float = 0.25):
+    def __init__(self, backends: Optional[List[ETABackend]] = None, horizon: float = 5.0, patience: float = 4.0, decay: float = 0.9, hysteresis: float = 0.25) -> None:
         self.backends = backends or [InstantaneousRateETABackend(), EMAETABackend(), LinearRegressionETABackend(), HoltLinearETABackend(), KalmanFilterETABackend()]
         self.horizon = horizon
         self.patience = patience
@@ -320,7 +331,7 @@ class AutoETABackend(ETABackend):
             return None
         return current + max(1, round(self.horizon / pace))
 
-    def score(self, time: float, current: int):
+    def score(self, time: float, current: int) -> None:
         if self.pending is None:
             return
 
@@ -337,7 +348,7 @@ class AutoETABackend(ETABackend):
             self.counts[index] = self.decay * self.counts[index] + 1
         self.pending = None
 
-    def elect(self):
+    def elect(self) -> None:
         scored = [index for index in range(len(self.backends)) if self.counts[index] > 0]
         if not scored:
             return
@@ -348,7 +359,7 @@ class AutoETABackend(ETABackend):
         elif best != self.leader and self.errors[best] / self.counts[best] < (self.errors[self.leader] / self.counts[self.leader]) * (1 - self.hysteresis):
             self.leader = best
 
-    def update(self, time: float, current: int):
+    def update(self, time: float, current: int) -> None:
         self.score(time, current)
 
         for backend in self.backends:
@@ -376,11 +387,13 @@ class AutoETABackend(ETABackend):
         return EnsembleETABackend.combined([backend.rate() for backend in self.backends])
 
 class ETAPart(main.ProgressBarPart):
-    def __init__(self, backend: Optional[ETABackend] = None):
+    align = Alignment.RIGHT
+
+    def __init__(self, backend: Optional[ETABackend] = None) -> None:
         self.backend = backend or AutoETABackend()
         self.latest: Optional[RateSample] = None
 
-    def text(self, bar: "ProgressBar") -> str:
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         if bar.completed or bar.current <= 0:
             return ""
 
@@ -391,17 +404,9 @@ class ETAPart(main.ProgressBarPart):
         if self.latest is not None:
             eta = max(eta, time.monotonic() - self.latest.time)
 
-        return ETAPart.format(eta)
+        return str(bar.secondary_color) + ETAPart.format(eta) + str(Color("reset"))
 
-    def render(self, bar: "ProgressBar") -> str:
-        text = self.text(bar)
-        if not text:
-            return ""
-
-        width = max((len(other.text(other_bar)) for other_bar in main.progress_bars for other in other_bar.prefix + other_bar.suffix if type(other) is ETAPart), default=0)
-        return str(bar.secondary_color) + text.rjust(width) + str(Color("reset"))
-
-    def on_update(self, bar: "ProgressBar"):
+    def on_update(self, bar: "ProgressBar") -> None:
         now = time.monotonic()
         if self.latest is None or bar.current != self.latest.current:
             self.latest = RateSample(now, bar.current)
@@ -419,11 +424,13 @@ class ETAPart(main.ProgressBarPart):
             return f"{minutes:02}:{seconds:02}"
 
 class SpeedPart(main.ProgressBarPart):
-    def __init__(self, backend: Optional[ETABackend] = None, unit: str = "it"):
+    align = Alignment.RIGHT
+
+    def __init__(self, backend: Optional[ETABackend] = None, unit: str = "it") -> None:
         self.backend = backend or AutoETABackend()
         self.unit = unit
 
-    def text(self, bar: "ProgressBar") -> str:
+    def render(self, bar: "ProgressBar", width: Optional[int]) -> str:
         if bar.completed or bar.current <= 0:
             return ""
 
@@ -431,15 +438,7 @@ class SpeedPart(main.ProgressBarPart):
         if rate is None or not math.isfinite(rate) or rate <= 0:
             return ""
 
-        return f"{rate:.2f}{self.unit}/s"
+        return str(bar.secondary_color) + f"{rate:.2f}{self.unit}/s" + str(Color("reset"))
 
-    def render(self, bar: "ProgressBar") -> str:
-        text = self.text(bar)
-        if not text:
-            return ""
-
-        width = max((len(other.text(other_bar)) for other_bar in main.progress_bars for other in other_bar.prefix + other_bar.suffix if type(other) is SpeedPart), default=0)
-        return str(bar.secondary_color) + text.rjust(width) + str(Color("reset"))
-
-    def on_update(self, bar: "ProgressBar"):
+    def on_update(self, bar: "ProgressBar") -> None:
         self.backend.update(time.monotonic(), bar.current)

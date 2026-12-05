@@ -24,3 +24,8 @@ GitHub = "https://github.com/nercone-dev/modern/"
 
 [tool.uv.build-backend]
 module-name = "modern"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.5",
+]

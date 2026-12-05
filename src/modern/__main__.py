@@ -2,9 +2,9 @@ import time
 
 from .text import Text
 from .logger import Logger, LogLevel
-from .progressbar import ProgressBar, NamePart, PercentagePart, ProgressPart, SpeedPart, ETAPart, MessagePart
+from .progressbar import ProgressBar, BarPart, NamePart, PercentagePart, ProgressPart, SpeedPart, ETAPart, MessagePart
 
-def demo_color():
+def demo_color() -> None:
     print("── Color ──")
     line = Text()
     for name in ["red", "green", "yellow", "blue", "magenta", "cyan"]:
@@ -16,7 +16,7 @@ def demo_color():
         line += Text(f" {name} ", forground="white", background=name) + " "
     print(line)
 
-def demo_text():
+def demo_text() -> None:
     print("\n── Text ──")
     a = Text("Hello, ", "cyan")
     b = Text("world!", "yellow")
@@ -24,7 +24,7 @@ def demo_text():
     print(str(b))
     print(str(a + b))
 
-def demo_logging():
+def demo_logging() -> None:
     print("\n── Logging ──")
     main = Logger("Main", primary_color="cyan",  display_level=LogLevel.DEBUG)
     sub  = Logger("Sub",  primary_color="green", display_level=LogLevel.DEBUG)
@@ -49,18 +49,18 @@ def demo_logging():
     if main.prompt("Continue?", default="Y", choices=["Y", "n"]) == "n":
         exit(0)
 
-def demo_progressbar():
+def demo_progressbar() -> None:
     print("\n── ProgressBar ──")
 
-    def run(bar: ProgressBar, step_ms: int):
+    def run(bar: ProgressBar, step_ms: int) -> None:
         for _ in range(bar.total):
             time.sleep(step_ms / 1000)
             bar.update(1)
         bar.finish()
 
-    bar0 = ProgressBar("Download", total=1000, primary_color="blue", suffix=[NamePart(), PercentagePart(), ProgressPart(), SpeedPart(), ETAPart(), MessagePart()])
-    bar1 = ProgressBar("Extract",  total=20, primary_color="cyan", suffix=[NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
-    bar2 = ProgressBar("Install",  total=15, primary_color="green", suffix=[NamePart(), PercentagePart(), MessagePart()])
+    bar0 = ProgressBar("Download", total=1000, primary_color="blue", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), SpeedPart(), ETAPart(), MessagePart()])
+    bar1 = ProgressBar("Extract",  total=20, primary_color="cyan", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
+    bar2 = ProgressBar("Install",  total=15, primary_color="green", parts=[BarPart(), NamePart(), PercentagePart(), MessagePart()])
 
     run(bar0, 50)
     run(bar1, 50)
