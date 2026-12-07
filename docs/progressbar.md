@@ -40,7 +40,7 @@ While the bar runs, the parts that need a total show nothing: the percentage, th
 
 | Part | Shows |
 | --- | --- |
-| `BarPart(length=None, primary="━", secondary="━")` | The bar. Without `length`, it fills the width the other parts leave. An indeterminate bar sweeps a segment across it. |
+| `BarPart(length=None, primary="━", secondary="─")` | The bar: `primary` draws the filled part, `secondary` the unfilled. Without `length`, it fills the width the other parts leave. An indeterminate bar sweeps a segment across it. |
 | `NamePart()` | The name, in the primary color. |
 | `PercentagePart()` | The percentage, or `DONE`. Nothing on an indeterminate bar while it runs. |
 | `ProgressPart()` | `(current/total)`, hidden once done, and never on an indeterminate bar. |

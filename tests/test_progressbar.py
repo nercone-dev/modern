@@ -31,7 +31,7 @@ def test_default_bar_fills_the_terminal_width():
     line, = plain(table.render(40))
     assert Text.measure(line) == 40
     assert line.endswith(" Task  50% ( 5/10)")
-    assert line.startswith("━" * 22 + " ")
+    assert line.startswith("━" * 11 + "─" * 11 + " ")
 
 def test_bar_length_follows_progress():
     table = Table()
@@ -95,7 +95,7 @@ def test_live_bars_on_a_terminal():
     terminal.write("log\n")
     bar.update(2)
     terminal.redraw()
-    assert plain(screen.lines()) == ["log", "\u2501" * 17 + " A  50% (2/4)"]
+    assert plain(screen.lines()) == ["log", "━" * 8 + "─" * 9 + " A  50% (2/4)"]
     bar.finish()
     terminal.write("after\n")
     assert plain(screen.lines()) == ["log", "━" * 23 + " A DONE", "after"]
@@ -183,7 +183,7 @@ def test_indeterminate_parts_hide_what_needs_a_total(monkeypatch):
     bar = ProgressBar("A", table=table, terminal=quiet(), parts=[BarPart(length=4), NamePart(), PercentagePart(), ProgressPart(), MessagePart(), SpeedPart(), ETAPart()])
     bar.update(1)
     line = plain(table.render(60))[0]
-    assert line.startswith("━━━━ A")
+    assert line.startswith("──── A")  # phase 0: the segment has not reached the track yet
     assert "%" not in line and "(" not in line and "DONE" not in line
     bar.set_message("working")
     assert "working" in plain(table.render(60))[0]

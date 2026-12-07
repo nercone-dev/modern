@@ -20,9 +20,9 @@ The website project's progress bar animates its indeterminate state (in `progres
 - A cell is inside the segment when its center is between the edges (`left <= i + 0.5 < left + width`), so cells enter and leave the segment as it moves, and a segment narrower than a cell still shows when it covers the cell's center.
 - `sweep_width` and `sweep_period` are class attributes of `BarPart`, so they can be tuned without subclassing.
 
-### The segment is drawn in color, not in another glyph
+### The glyphs and colors of the track and the segment
 
-The default `primary` and `secondary` glyphs are both `"━"`, so a segment drawn with a different glyph would look wrong with the defaults and would ignore the user's glyph choice. The sweep instead switches color at the segment's edges: `secondary_color` for the track, `primary_color` inside the segment, `Color("reset")` at the end of the line. Because `Color` has no `__eq__`, the code tracks inside/outside with a boolean and emits a color change only when the boundary is crossed, rather than comparing colors.
+A determinate bar draws the filled part in `primary` and `primary_color`, and the unfilled part in `secondary` and `secondary_color`. The two defaults were both `"━"` at first, so the parts differed in color alone; the default `secondary` is now `"─"`, so they differ in glyph as well. The sweep uses the same two signals: the segment is drawn in `primary` and `primary_color`, the track in `secondary` and `secondary_color`, and the line ends with `Color("reset")`. Because `Color` has no `__eq__`, the code tracks inside/outside with a boolean and emits a color change only when the boundary is crossed, rather than comparing colors.
 
 ### Finishing
 
