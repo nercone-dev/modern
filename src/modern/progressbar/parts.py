@@ -19,7 +19,7 @@ class BarPart(main.ProgressBarPart):
     sweep_width = 0.4   # The crossing segment, as a fraction of the track.
     sweep_period = 1.5  # One crossing, in seconds.
 
-    def __init__(self, length: Optional[int] = None, primary: str = "━", secondary: str = "━") -> None:
+    def __init__(self, length: Optional[int] = None, primary: str = "━", secondary: str = "─") -> None:
         self.length = length
         self.primary = primary
         self.secondary = secondary
