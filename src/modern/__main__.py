@@ -52,19 +52,23 @@ def demo_logging() -> None:
 def demo_progressbar() -> None:
     print("\n── ProgressBar ──")
 
+    bar0 = ProgressBar("Scan", primary_color="magenta", parts=[BarPart(), NamePart(), PercentagePart(), MessagePart()])
+    time.sleep(5)
+    bar0.finish()
+
+    bar1 = ProgressBar("Download", total=1000, primary_color="blue", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), SpeedPart(), ETAPart(), MessagePart()])
+    bar2 = ProgressBar("Extract",  total=20, primary_color="cyan", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
+    bar3 = ProgressBar("Install",  total=15, primary_color="green", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
+
     def run(bar: ProgressBar, step_ms: int) -> None:
         for _ in range(bar.total):
             time.sleep(step_ms / 1000)
             bar.update(1)
         bar.finish()
 
-    bar0 = ProgressBar("Download", total=1000, primary_color="blue", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), SpeedPart(), ETAPart(), MessagePart()])
-    bar1 = ProgressBar("Extract",  total=20, primary_color="cyan", parts=[BarPart(), NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
-    bar2 = ProgressBar("Install",  total=15, primary_color="green", parts=[BarPart(), NamePart(), PercentagePart(), MessagePart()])
-
-    run(bar0, 50)
     run(bar1, 50)
-    run(bar2, 100)
+    run(bar2, 50)
+    run(bar3, 100)
 
 if __name__ == "__main__":
     demo_color()

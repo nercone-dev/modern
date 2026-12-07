@@ -27,6 +27,16 @@ class TerminalRegion:
         """Where the cursor rests after the last render, as (line, column) within this region, or None to leave it below the live area."""
         return None
 
+    @property
+    def animated(self) -> bool:
+        """Whether the region draws an animation that runs on its own time.
+
+        The default is False: the region is redrawn only when Terminal.refresh() asks for it.
+        A region that returns True, such as a table with an indeterminate progress bar,
+        is repainted on every interval while it is attached, until it returns False again.
+        """
+        return False
+
 Region = TypeVar("Region", bound=TerminalRegion)
 
 class TerminalProxy:
@@ -152,6 +162,9 @@ class Terminal:
                     self.release()
                 raise
             self.emit(output)
+            if region.animated:
+                # An animated region draws on its own time: the painter must run to repaint it every interval.
+                self.refresh()
         return region
 
     def detach(self, region: TerminalRegion) -> bool:
@@ -221,11 +234,14 @@ class Terminal:
     def run(self) -> None:
         try:
             while True:
-                self.wake.wait()
-                time.sleep(self.interval)
+                with self.lock:
+                    animated = any(region.animated for region in self.regions)
+                # An animated region draws on its own time: wait an interval to repaint it, and wait the next one as long as it is animated. Otherwise, wait for a refresh.
+                if self.wake.wait(self.interval if animated else None):
+                    time.sleep(self.interval)
                 with self.lock:
                     self.wake.clear()
-                    if self.dirty:
+                    if self.dirty or any(region.animated for region in self.regions):
                         self.redraw()
                     if not self.regions:
                         self.painter = None

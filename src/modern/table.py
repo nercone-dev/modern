@@ -215,6 +215,12 @@ class Table(TerminalRegion):
             layout = self.layout(width)
             return [line for row in self.rows for line in layout.render(row)]
 
+    @property
+    def animated(self) -> bool:
+        """Whether any row draws an animation of its own time, such as an indeterminate progress bar."""
+        with self.lock:
+            return any(getattr(row, "animated", False) for row in self.rows)
+
     @staticmethod
     def visible(text: str) -> bool:
         """Whether text has anything but escape sequences in it."""

@@ -31,6 +31,8 @@ If a redraw raises in the painter thread (a broken part, a closed pipe), the thr
 
 `refresh()` marks the area dirty and wakes a painter thread, which sleeps `interval` seconds and then redraws once for all requests made meanwhile. The thread ends when the area becomes empty and is started again by the next `refresh()`; the old thread never ended. `redraw()` draws at once, for changes that must be visible immediately (a finished bar, a typed key).
 
+A region can animate on its own time, without being refreshed: `TerminalRegion.animated` (False by default, True for a table with an indeterminate progress bar). While any attached region is animated, the painter waits an `interval` timeout instead of waiting for a wake, and redraws on the timeout too; when it is woken by a `refresh` it keeps the throttle sleep as before. `attach` refreshes once for an animated region, so a bar that starts while the painter is waiting does not leave it asleep. When no region is animated the loop goes back to waiting for wakes, and an area with none costs nothing.
+
 `close()` is registered with `atexit` while regions are attached, so that held text is not lost and `sys.stdout` is given back if the program ends without finishing its bars.
 
 ### Size

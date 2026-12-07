@@ -16,18 +16,20 @@ from .parts import BarPart, NamePart, PercentagePart, ProgressPart, MessagePart
 class ProgressBar(TableRow):
     """A progress bar: a TableRow drawn in a Table that stays in the live area of a Terminal while any of its bars is running.
 
+    A bar without a total is indeterminate: instead of a fraction, it shows an animation that runs until the bar finishes.
+
     When every bar of the table has finished, the table is frozen: the bars are left in the output as they are, and the table empties.
     """
 
     # The default table of each terminal. A table is drawn on one terminal, so bars on different terminals must not share one.
     default_tables: "weakref.WeakKeyDictionary[Terminal, Table]" = weakref.WeakKeyDictionary()
 
-    def __init__(self, name: str, total: int, *, current: int = 0, start: bool = True, parts: Optional[List[TablePart["ProgressBar"]]] = None, primary_color: Union[str, Color] = "blue", secondary_color: Union[str, Color] = "grey", table: Optional[Table] = None, terminal: Optional[Terminal] = None) -> None:
+    def __init__(self, name: str, total: Optional[int] = None, *, current: int = 0, start: bool = True, parts: Optional[List[TablePart["ProgressBar"]]] = None, primary_color: Union[str, Color] = "blue", secondary_color: Union[str, Color] = "grey", table: Optional[Table] = None, terminal: Optional[Terminal] = None) -> None:
         super().__init__(parts if parts is not None else [BarPart(), NamePart(), PercentagePart(), ProgressPart(), MessagePart()])
 
         self.name = name
         self.total = total
-        self.current = min(current, total)
+        self.current = current if total is None else min(current, total)
         self.primary_color = Color(primary_color)
         self.secondary_color = Color(secondary_color)
 
@@ -38,6 +40,7 @@ class ProgressBar(TableRow):
 
         self.message = ""
         self.started = False
+        self.finished = False
         self.frozen = False
 
         if start:
@@ -53,13 +56,22 @@ class ProgressBar(TableRow):
 
     @property
     def completed(self) -> bool:
+        if self.total is None:
+            return self.finished
         return self.current >= self.total
 
     @property
     def fraction(self) -> float:
+        if self.total is None:
+            return 1.0 if self.finished else 0.0
         if self.total <= 0:
             return 1.0
         return min(max(self.current / self.total, 0.0), 1.0)
+
+    @property
+    def animated(self) -> bool:
+        """Whether the bar draws the indeterminate animation, which runs on its own time until the bar finishes."""
+        return self.total is None and not self.finished
 
     def start(self) -> None:
         with self.terminal.lock:
@@ -73,7 +85,12 @@ class ProgressBar(TableRow):
     def update(self, amount: int = 1) -> None:
         # The table lock keeps the painter from rendering the parts while they change.
         with self.table.lock:
-            self.current = min(self.current + amount, self.total)
+            if self.total is None:
+                # An indeterminate bar counts the items it has done, and stops counting once it has finished.
+                if not self.finished:
+                    self.current += amount
+            else:
+                self.current = min(self.current + amount, self.total)
             for part in self.parts:
                 if isinstance(part, ProgressBarPart):
                     part.on_update(self)
@@ -87,7 +104,10 @@ class ProgressBar(TableRow):
         with self.terminal.lock:
             if self.frozen:
                 return
-            self.current = self.total
+            if self.total is None:
+                self.finished = True
+            else:
+                self.current = self.total
             if not self.started:
                 self.start()
 
