@@ -21,8 +21,8 @@ class LogLevel(Enum):
     ERROR    = "ERROR"
     CRITICAL = "CRITICAL"
 
-    def __ge__(a: "LogLevel", b: "LogLevel") -> bool:
-        return list(LogLevel).index(a) >= list(LogLevel).index(b)
+    def __ge__(self: "LogLevel", other: "LogLevel") -> bool:
+        return list(LogLevel).index(self) >= list(LogLevel).index(other)
 
     def color(self) -> Color:
         if self is LogLevel.DEBUG:
@@ -202,7 +202,9 @@ class Logger(TableRow):
             self.terminal.attach(region)
             try:
                 while value is None:
-                    character = keyboard.read()
+                    character = self.read_key(keyboard)
+                    if character is None:
+                        continue
 
                     if character == "":
                         if default is None:
@@ -217,20 +219,6 @@ class Logger(TableRow):
                             raise KeyboardInterrupt
                         value = interrupt_default if interrupt_default is not None else (default or "")
 
-                    elif character == "\x1b" and os.name != "nt":
-                        # Skip the rest of an escape sequence: CSI (ESC [ ... final) or SS3 (ESC O key), as sent by arrow and function keys.
-                        introducer = keyboard.read()
-                        if introducer == "[":
-                            while True:
-                                final = keyboard.read()
-                                if not final or "@" <= final <= "~":
-                                    break
-                        elif introducer == "O":
-                            keyboard.read()
-
-                    elif os.name == "nt" and character in ("\x00", "\xe0"):
-                        keyboard.read()
-
                     elif character in ("\x7f", "\x08"):
                         if typed:
                             typed.pop()
@@ -241,6 +229,8 @@ class Logger(TableRow):
                         typed.append(character)
                         show()
                         self.terminal.redraw()
+
+                return value
             finally:
                 if value is not None:
                     region.show(answered + value, None)
@@ -249,7 +239,31 @@ class Logger(TableRow):
                     region.show(text, None)
                 self.terminal.freeze(region)
 
-        return value
+    @staticmethod
+    def read_key(keyboard: TerminalInput) -> Optional[str]:
+        """The next character to edit with, or None when the keyboard sent something that is not text.
+
+        None is returned for the keys whose bytes are consumed here: escape sequences (CSI and SS3,
+        as sent by arrow and function keys) and, on Windows, the prefix byte of a special key.
+        """
+        character = keyboard.read()
+
+        if character == "\x1b" and os.name != "nt":
+            introducer = keyboard.read()
+            if introducer == "[":
+                while True:
+                    final = keyboard.read()
+                    if not final or "@" <= final <= "~":
+                        break
+            elif introducer == "O":
+                keyboard.read()
+            return None
+
+        if os.name == "nt" and character in ("\x00", "\xe0"):
+            keyboard.read()
+            return None
+
+        return character
 
     def ask_line(self, question: str, level: LogLevel, default: Optional[str], choices: Optional[List[str]]) -> str:
         while True:
